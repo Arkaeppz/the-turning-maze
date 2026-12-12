@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Turning Maze — 1 wrong turn = 90°</title>
+<meta name="description" content="A maze that turns against you: step into a dead end and the whole maze rotates 90 degrees, then gravity drops you down a new corridor. Six seeded mazes, gold keys, gems in the dead ends, a map that fills as you go.">
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #e9d9b4;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #game { display: block; touch-action: none; cursor: pointer; }
+  /* Read aloud, never shown: the status line screen readers announce. */
+  #status {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="The Turning Maze: walk with arrow keys or WASD, turn the world with Q and E, reach the green exit. Dead ends rotate the maze 90 degrees and gravity drops you."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<script src="./js/levels.js"></script>
+<script src="./js/maze-gen.js"></script>
+<script src="./js/audio.js"></script>
+<script src="./js/player.js"></script>
+<script src="./js/rotate.js"></script>
+<script src="./js/hud.js"></script>
+<script src="./js/render.js"></script>
+<script src="./js/main.js"></script>
+</body>
+</html>
