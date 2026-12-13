@@ -1,4 +1,4 @@
-# THE TURNING MAZE
+# THE EXIT FLEES
 
 [![make.fun bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/Arkaeppz/the-turning-maze/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard)
@@ -6,7 +6,7 @@
 
 Built for make.fun: https://make.fun/bounty/best-maze-game-20261212-1200
 
-**1 wrong turn = 90°. Down is wherever the maze says.**
+**1 wrong turn = 90° — and the EXIT flees to the farthest dead end.**
 
 A lantern bearer descends a carved stone maze. Every dead end is
 priced: step in for the gem (+150) and the whole maze turns 90

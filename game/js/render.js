@@ -156,6 +156,13 @@ function paintMaze(ctx, state, t) {
   for (const gem of state.gems) if (!gem.taken) paintGem(ctx, geo, gem, t);
   if (state.key && !state.key.taken) paintKey(ctx, geo, state.key, t);
   if (state.gate && !state.gate.open) paintGate(ctx, geo, state.gate);
+  // The fleeing door's trail: dashed gold from bearer to EXIT.
+  ctx.strokeStyle = 'rgba(242,193,78,0.65)'; ctx.lineWidth = 3;
+  ctx.setLineDash([8, 7]);
+  ctx.beginPath();
+  ctx.moveTo(ox + (state.px + 0.5) * size, oy + (state.py + 0.5) * size);
+  ctx.lineTo(ox + (state.exit.x + 0.5) * size, oy + (state.exit.y + 0.5) * size);
+  ctx.stroke(); ctx.setLineDash([]);
   paintBearer(ctx, state, geo, t);
   return geo;
 }
@@ -187,7 +194,7 @@ function paintExitDoor(ctx, state, geo, t) {
   ctx.fillStyle = '#fff3cf';
   ctx.font = `900 ${Math.max(11, size * 0.30)}px Georgia, serif`;
   ctx.textAlign = 'center';
-  ctx.fillText('EXIT', px + size / 2, py - 6);
+  ctx.fillText('EXIT', px + size / 2, py < VIEW.mazeY + 24 ? py + size + 16 : py - 6);
 }
 
 function paintGem(ctx, geo, gem, t) {
@@ -289,10 +296,10 @@ function paintBanner(ctx, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = INK.parchment;
   ctx.font = '900 44px Georgia, serif';
-  ctx.fillText('THE TURNING MAZE', 36, 58);
+  ctx.fillText('THE EXIT FLEES', 36, 58);
   ctx.fillStyle = INK.gold;
   ctx.font = '900 25px Georgia, serif';
-  ctx.fillText('1 WRONG TURN = 90°  ·  DOWN IS WHEREVER THE MAZE SAYS', 38, 92);
+  ctx.fillText('1 WRONG TURN = 90°  ·  THE EXIT FLEES TO THE FARTHEST DEAD END', 38, 92);
   ctx.textAlign = 'right';
   ctx.fillStyle = INK.muted;
   ctx.font = '700 17px Georgia, serif';
@@ -316,18 +323,19 @@ function paintPanel(ctx, state) {
   ctx.strokeStyle = INK.amber; ctx.lineWidth = 2; ctx.stroke();
   ctx.textAlign = 'left';
   ctx.fillStyle = INK.gold; ctx.font = '900 19px Georgia, serif';
-  ctx.fillText('THE DEAD END DECIDES', dx + 14, VIEW.mazeY + 44);
+  ctx.fillText('THE GEM OR THE DOOR?', dx + 14, VIEW.mazeY + 44);
   ctx.fillStyle = INK.parchment; ctx.font = '700 16.5px Georgia, serif';
-  ctx.fillText('Enter for the gem:  +150 pts', dx + 14, VIEW.mazeY + 74);
+  ctx.fillText('Take the gem:  +150 pts', dx + 14, VIEW.mazeY + 74);
   ctx.fillStyle = INK.red;
-  ctx.fillText('…and the maze TURNS 90°', dx + 14, VIEW.mazeY + 100);
+  ctx.fillText('…maze TURNS 90°, EXIT FLEES', dx + 14, VIEW.mazeY + 100);
   ctx.fillStyle = INK.muted; ctx.font = '700 15px Georgia, serif';
-  ctx.fillText('Gravity drops you. The exit moves.', dx + 14, VIEW.mazeY + 126);
+  ctx.fillText(`Exit is ${state.exitDist} cells away. It runs farther.`, dx + 14, VIEW.mazeY + 126);
   ctx.fillStyle = INK.teal;
-  ctx.fillText('Walk away: gem stays, down stays down.', dx + 14, VIEW.mazeY + 150);
+  ctx.fillText('Walk away: door stays where it is.', dx + 14, VIEW.mazeY + 150);
 
   // Counters.
   const rows = [
+    ['EXIT DISTANCE', `${state.exitDist} CELLS`, INK.red],
     ['WRONG TURNS', String(state.wrongTurns), INK.red],
     ['HAND-TURNS LEFT', `${state.handTurns}  (Q / E)`, INK.gold],
     ['GEMS', `${state.gemsTaken} / ${state.gems.length}`, INK.teal],
@@ -342,7 +350,7 @@ function paintPanel(ctx, state) {
     ctx.fillText(value, dx + dw - 2, ry);
     ctx.strokeStyle = 'rgba(157,184,196,0.18)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(dx, ry + 9); ctx.lineTo(dx + dw, ry + 9); ctx.stroke();
-    ry += 36;
+    ry += 33;
   }
 
   paintMinimap(ctx, state, dx, ry + 8, dw);
@@ -393,7 +401,7 @@ function paintFooter(ctx) {
   ctx.fillStyle = INK.parchment;
   ctx.font = '900 20px Georgia, serif';
   ctx.fillText(
-    `${BREADTH.levels} LEVELS · ${BREADTH.gems} GEMS IN DEAD ENDS · ${BREADTH.lockedLevels} KEY-GATED DEPTHS · ${BREADTH.handTurns} HAND-TURNS · EVERY WRONG TURN COSTS 90°`,
+    `${BREADTH.levels} LEVELS · ${BREADTH.gems} GEMS · ${BREADTH.lockedLevels} KEY-GATED DEPTHS · ${BREADTH.handTurns} HAND-TURNS · EVERY TURN, THE EXIT FLEES`,
     VIEW.w / 2, VIEW.h - 33);
 }
 

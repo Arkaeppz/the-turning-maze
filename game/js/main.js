@@ -1,7 +1,9 @@
-// main.js — game state and rules of THE TURNING MAZE.
-// The law: stepping into a dead end turns the whole maze 90 degrees
-// and gravity drops you. Gems live in dead ends, so every gem is
-// priced at one turn. Hand-turns (Q/E) are rationed per level.
+// main.js — game state and rules of THE EXIT FLEES.
+// The law: stepping into a dead end turns the whole maze 90 degrees,
+// gravity drops you — and the EXIT flees to the farthest dead end
+// from where you land. Every gem is priced in exit distance: take
+// +150 and the door runs. Hand-turns (Q/E) are rationed per level,
+// and they scare the exit too.
 'use strict';
 
 const canvas = document.getElementById('game');
@@ -45,13 +47,14 @@ function startLevel(index, keepScore) {
     px: 0, py: 0, orientation: 0,
     exit: features.exit, gems: features.gems, key: features.key, gate: features.gate,
     hasKey: false, handTurns: level.handTurns,
-    wrongTurns: 0, gemsTaken: 0, steps: 0,
+    wrongTurns: 0, gemsTaken: 0, steps: 0, exitDist: 0, exitFled: 0,
     score: keepScore ? state.score : 0,
     elapsed: 0, startedAt: performance.now(), running: false,
     finished: false, grade: '', gradeNote: '',
     trail: [{ x: 0, y: 0 }], spin: null, toast: null, busy: false,
   };
   maze.cells[0][0].visited = true;
+  state.exitDist = exitDistance();
 }
 
 function toast(text, ms) {
@@ -64,6 +67,35 @@ function markVisited(x, y) {
     cell.visited = true;
     state.trail.push({ x, y });
   }
+}
+
+function exitDistance() {
+  const dist = distancesFrom(state.maze, state.px, state.py);
+  return dist[state.exit.y][state.exit.x];
+}
+
+// The twist: the door is alive. After every turn it flees to the
+// dead end farthest from the bearer — never onto a gem or the key —
+// so each wrong turn is paid for in cells between you and out.
+function fleeExit() {
+  const dist = distancesFrom(state.maze, state.px, state.py);
+  let best = null, bestD = dist[state.exit.y][state.exit.x];
+  for (let y = 0; y < state.maze.rows; y++) {
+    for (let x = 0; x < state.maze.cols; x++) {
+      if (!isDeadEnd(state.maze.cells[y][x])) continue;
+      if (x === state.px && y === state.py) continue;
+      if (state.gems.some(g => !g.taken && g.x === x && g.y === y)) continue;
+      if (state.key && !state.key.taken && state.key.x === x && state.key.y === y) continue;
+      if (dist[y][x] > bestD) { bestD = dist[y][x]; best = { x, y }; }
+    }
+  }
+  if (best) {
+    state.exit = best;
+    if (state.gate) state.gate = { x: best.x, y: best.y, open: state.gate.open };
+    state.exitFled++;
+  }
+  state.exitDist = exitDistance();
+  return best !== null;
 }
 
 // Turn the world: rotate maze and every feature riding on it, animate
@@ -95,10 +127,11 @@ function turnMaze(dir, reason) {
     state.px = landed.x; state.py = landed.y;
     if (landed.fell > 0) Sound.fall(landed.fell);
     markVisited(state.px, state.py);
+    const fled = fleeExit();
     state.busy = false;
-    toast(reason === 'dead'
-      ? `WRONG TURN — THE MAZE TURNS 90° · YOU FELL ${landed.fell}`
-      : `HAND-TURN SPENT · YOU FELL ${landed.fell}`);
+    toast(fled
+      ? `THE EXIT FLED — NOW ${state.exitDist} CELLS AWAY`
+      : `THE MAZE TURNS 90° · YOU FELL ${landed.fell}`);
     collectHere();
     checkExit();
   };
@@ -112,7 +145,7 @@ function collectHere() {
       state.gemsTaken++;
       state.score += 150;
       Sound.gem();
-      toast('GEM +150 — THE TURN IS THE PRICE');
+      toast('GEM +150 — AND THE EXIT RUNS');
     }
   }
   if (state.key && !state.key.taken && state.key.x === state.px && state.key.y === state.py) {
@@ -164,6 +197,7 @@ function tryMove(dir) {
     return;
   }
   state.px += dir.dx; state.py += dir.dy; state.steps++;
+  state.exitDist = exitDistance();
   Sound.step();
   markVisited(state.px, state.py);
   collectHere();
@@ -246,11 +280,12 @@ function stageShot(kind) {
     state.score = 460; state.elapsed = 58; state.running = false;
     state.hasKey = true; if (state.key) state.key.taken = true;
     if (state.gate) state.gate.open = true;
-    toast('WRONG TURN — THE MAZE TURNS 90° · YOU FELL 4', 60000);
+    fleeExit(); state.exitFled = 3;
+    toast(`THE EXIT FLED — NOW ${state.exitDist} CELLS AWAY`, 60000);
   } else if (kind === 'rotate') {
     stageShot('cover');
     state.spin = { angle: Math.PI / 5.2 };
-    toast('THE WORLD TURNS — GRAVITY REWRITES DOWN', 60000);
+    toast('THE WORLD TURNS — THE EXIT IS RUNNING', 60000);
   } else if (kind === 'key') {
     startLevel(2, false);
     state.px = state.key.x; state.py = state.key.y;
