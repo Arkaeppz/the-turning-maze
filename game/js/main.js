@@ -1,291 +1,289 @@
-// main.js — boot, input, the frame loop, best times, screenshot staging.
-//
-// The canvas is a fixed 1600x1000 design space scaled to fit the window, so
-// the game looks identical on every desktop and in every screenshot. Input
-// is keyboard-first (arrows/WASD, Q/E, C, R) with mouse as a full
-// alternative: click a neighbouring corridor to walk, click the panel
-// buttons to turn/chalk/restart, click level cards on the title screen.
-//
-// ?shot=cover|rotate|key|finish stages a real mid-game state for the
-// entry screenshots: same code, same renderer, a run set up exactly the
-// way a player could reach it, with the clock frozen for a clean frame.
-(function () {
-  'use strict';
-  var TM = window.TM;
-  var canvas = document.getElementById('game');
-  var ctx = canvas.getContext('2d');
-  var status = document.getElementById('status');
+// main.js — game state and rules of THE TURNING MAZE.
+// The law: stepping into a dead end turns the whole maze 90 degrees
+// and gravity drops you. Gems live in dead ends, so every gem is
+// priced at one turn. Hand-turns (Q/E) are rationed per level.
+'use strict';
 
-  var state = {
-    screen: 'title',
-    run: null,
-    demoRun: TM.newRun(2),
-    best: loadBest(),
-    titleT: 0,
-    frozen: false,
-  };
-  // The title demo: a half-charted maze with a trail, gently swaying.
-  stageExplored(state.demoRun, 0.45);
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
 
-  function loadBest() {
-    try { return JSON.parse(localStorage.getItem('turning-maze-best') || '{}'); }
-    catch (e) { return {}; }
-  }
-  function saveBest() {
-    try { localStorage.setItem('turning-maze-best', JSON.stringify(state.best)); }
-    catch (e) { /* private mode: best times simply do not persist */ }
-  }
+let state = null;
 
-  function startLevel(i) {
-    state.run = TM.newRun(i);
-    state.screen = 'play';
-    announce('Level ' + (i + 1) + ': ' + TM.LEVELS[i].name + '. Reach the exit. Dead ends turn the maze.');
-  }
-
-  function announce(text) { if (status) status.textContent = text; }
-
-  function handleEvents(events) {
-    events.forEach(function (ev) {
-      if (ev === 'step') TM.sound.step();
-      else if (ev === 'bump') TM.sound.bump();
-      else if (ev === 'denied') TM.sound.denied();
-      else if (ev === 'key') { TM.sound.key(); setTimeout(function () { TM.sound.gate(); }, 260); }
-      else if (ev === 'gem') TM.sound.gem();
-      else if (ev === 'wrong') TM.sound.warn();
-      else if (ev === 'win') {
-        TM.sound.win();
-        var run = state.run;
-        TM.burst(run, run.px + 0.5, run.py + 0.5, '#ff6b57', 40, 3.4);
-        TM.burst(run, run.px + 0.5, run.py + 0.5, '#f2b705', 40, 2.8);
-        TM.burst(run, run.px + 0.5, run.py + 0.5, '#1fa855', 40, 3.0);
-        var prev = state.best[run.levelIndex];
-        if (!prev || run.elapsed < prev) {
-          state.best[run.levelIndex] = Math.round(run.elapsed * 10) / 10;
-          saveBest();
-        }
-        announce('Escaped in ' + TM.fmtTime(run.elapsed) + '. Grade ' + TM.grade(run) + '.');
-      }
-    });
-  }
-
-  function act(action, data) {
-    TM.sound.unlock();
-    if (action === 'level') startLevel(data);
-    else if (action === 'next') {
-      if (state.run.levelIndex >= TM.LEVELS.length - 1) state.screen = 'title';
-      else startLevel(state.run.levelIndex + 1);
-    } else if (state.screen === 'play') {
-      var run = state.run;
-      if (action === 'turn-left') TM.manualTurn(run, -1);
-      else if (action === 'turn-right') TM.manualTurn(run, 1);
-      else if (action === 'chalk') TM.chalk(run);
-      else if (action === 'restart') startLevel(run.levelIndex);
+function placeFeatures(level, maze) {
+  const dist = distancesFrom(maze, 0, 0);
+  let exit = { x: maze.cols - 1, y: maze.rows - 1 }, best = -1;
+  const deadEnds = [];
+  for (let y = 0; y < maze.rows; y++) {
+    for (let x = 0; x < maze.cols; x++) {
+      if (dist[y][x] > best) { best = dist[y][x]; exit = { x, y }; }
+      if (isDeadEnd(maze.cells[y][x]) && !(x === 0 && y === 0)) deadEnds.push({ x, y, d: dist[y][x] });
     }
   }
+  deadEnds.sort((a, b) => b.d - a.d);
+  const gems = deadEnds
+    .filter(p => !(p.x === exit.x && p.y === exit.y))
+    .slice(0, level.gems)
+    .map(p => ({ x: p.x, y: p.y, taken: false }));
+  let key = null, gate = null;
+  if (level.keyGate) {
+    // Key in a far dead end without a gem; gate guards the exit cell's
+    // approach by sitting on the exit itself until opened.
+    const keySpot = deadEnds.find(p => !gems.some(g => g.x === p.x && g.y === p.y)
+      && !(p.x === exit.x && p.y === exit.y)) || deadEnds[deadEnds.length - 1];
+    key = { x: keySpot.x, y: keySpot.y, taken: false };
+    gate = { x: exit.x, y: exit.y, open: false };
+  }
+  return { exit, gems, key, gate };
+}
 
-  var KEY_DIRS = {
-    ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1,
-    ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3,
+function startLevel(index, keepScore) {
+  const level = LEVELS[index];
+  const maze = generateMaze(level.cols, level.rows, level.seed);
+  const features = placeFeatures(level, maze);
+  state = {
+    level, levelIndex: index, maze,
+    px: 0, py: 0, orientation: 0,
+    exit: features.exit, gems: features.gems, key: features.key, gate: features.gate,
+    hasKey: false, handTurns: level.handTurns,
+    wrongTurns: 0, gemsTaken: 0, steps: 0,
+    score: keepScore ? state.score : 0,
+    elapsed: 0, startedAt: performance.now(), running: false,
+    finished: false, grade: '', gradeNote: '',
+    trail: [{ x: 0, y: 0 }], spin: null, toast: null, busy: false,
   };
-  window.addEventListener('keydown', function (e) {
-    if (e.repeat && KEY_DIRS[e.code] === undefined) return;
-    TM.sound.unlock();
-    if (state.screen === 'title') {
-      if (e.code === 'Enter' || e.code === 'Space') { startLevel(0); e.preventDefault(); }
-      var n = parseInt(e.key, 10);
-      if (n >= 1 && n <= TM.LEVELS.length) startLevel(n - 1);
+  maze.cells[0][0].visited = true;
+}
+
+function toast(text, ms) {
+  state.toast = { text, until: performance.now() + (ms || 2200) };
+}
+
+function markVisited(x, y) {
+  const cell = state.maze.cells[y][x];
+  if (!cell.visited) {
+    cell.visited = true;
+    state.trail.push({ x, y });
+  }
+}
+
+// Turn the world: rotate maze and every feature riding on it, animate
+// the spin, then let gravity drop the bearer to the new floor.
+function turnMaze(dir, reason) {
+  if (state.busy || state.finished) return;
+  state.busy = true;
+  Sound.turn();
+  const before = { cols: state.maze.cols, rows: state.maze.rows };
+  const spinFrom = 0, spinTo = dir * Math.PI / 2;
+  const t0 = performance.now(), dur = 620;
+  state.spin = { angle: 0 };
+  const animate = now => {
+    const k = Math.min(1, (now - t0) / dur);
+    const ease = 1 - Math.pow(1 - k, 3);
+    state.spin.angle = spinFrom + (spinTo - spinFrom) * ease;
+    if (k < 1) { requestAnimationFrame(animate); return; }
+    state.spin = null;
+    state.maze = rotateMaze(state.maze, dir);
+    state.orientation = (state.orientation + dir + 4) % 4;
+    const rp = p => rotatePoint(p.x, p.y, before.cols, before.rows, dir);
+    const player = rp({ x: state.px, y: state.py });
+    state.exit = rp(state.exit);
+    state.gems = state.gems.map(g => ({ ...rp(g), taken: g.taken }));
+    if (state.key) state.key = { ...rp(state.key), taken: state.key.taken };
+    if (state.gate) state.gate = { ...rp(state.gate), open: state.gate.open };
+    state.trail = state.trail.map(p => rp(p));
+    const landed = applyGravity(state.maze, player.x, player.y);
+    state.px = landed.x; state.py = landed.y;
+    if (landed.fell > 0) Sound.fall(landed.fell);
+    markVisited(state.px, state.py);
+    state.busy = false;
+    toast(reason === 'dead'
+      ? `WRONG TURN — THE MAZE TURNS 90° · YOU FELL ${landed.fell}`
+      : `HAND-TURN SPENT · YOU FELL ${landed.fell}`);
+    collectHere();
+    checkExit();
+  };
+  requestAnimationFrame(animate);
+}
+
+function collectHere() {
+  for (const gem of state.gems) {
+    if (!gem.taken && gem.x === state.px && gem.y === state.py) {
+      gem.taken = true;
+      state.gemsTaken++;
+      state.score += 150;
+      Sound.gem();
+      toast('GEM +150 — THE TURN IS THE PRICE');
+    }
+  }
+  if (state.key && !state.key.taken && state.key.x === state.px && state.key.y === state.py) {
+    state.key.taken = true;
+    state.hasKey = true;
+    state.score += 100;
+    Sound.key();
+    toast('KEY IN HAND — THE GATE WILL OPEN');
+  }
+}
+
+function gradeRun() {
+  const timeRatio = state.elapsed / state.level.par;
+  const gemRatio = state.gems.length ? state.gemsTaken / state.gems.length : 1;
+  const points = (timeRatio <= 1 ? 2 : timeRatio <= 1.6 ? 1 : 0)
+    + (state.wrongTurns <= 2 ? 2 : state.wrongTurns <= 5 ? 1 : 0)
+    + (gemRatio >= 0.99 ? 2 : gemRatio >= 0.5 ? 1 : 0);
+  const grades = ['D', 'C', 'B', 'A', 'S', 'S+'];
+  state.grade = grades[Math.min(points, 5)];
+  state.gradeNote = points >= 5
+    ? 'Down obeyed you. This time.'
+    : points >= 3 ? 'The maze turned. You turned faster.'
+    : 'Every dead end took its 90°.';
+}
+
+function checkExit() {
+  if (state.px !== state.exit.x || state.py !== state.exit.y) return;
+  if (state.gate && !state.gate.open) {
+    if (state.hasKey) {
+      state.gate.open = true;
+      Sound.gate();
+      toast('THE GATE GRINDS OPEN');
+    } else {
+      toast('LOCKED — FIND THE KEY IN A DEAD END');
       return;
     }
-    var run = state.run;
-    if (KEY_DIRS[e.code] !== undefined) {
-      handleEvents(TM.move(run, KEY_DIRS[e.code]));
-      e.preventDefault();
-    } else if (e.code === 'KeyQ') TM.manualTurn(run, -1);
-    else if (e.code === 'KeyE') TM.manualTurn(run, 1);
-    else if (e.code === 'KeyC' || e.code === 'Space') { TM.chalk(run); e.preventDefault(); }
-    else if (e.code === 'KeyR') startLevel(run.levelIndex);
-    else if (e.code === 'KeyM') TM.muted = !TM.muted;
-    else if (e.code === 'Escape') state.screen = 'title';
-    else if (e.code === 'Enter' && run.finished) act('next');
-  });
-
-  // Mouse: design-space coordinates, buttons first, then board cells.
-  function toDesign(e) {
-    var rect = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) / rect.width * 1600,
-      y: (e.clientY - rect.top) / rect.height * 1000,
-    };
   }
-  canvas.addEventListener('pointerdown', function (e) {
-    TM.sound.unlock();
-    var p = toDesign(e);
-    var buttons = TM.uiButtons || [];
-    for (var i = buttons.length - 1; i >= 0; i--) {
-      var b = buttons[i];
-      if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
-        act(b.action, b.data);
-        return;
-      }
-    }
-    if (state.screen !== 'play' || TM.busy(state.run)) return;
-    // Click a neighbouring corridor: find the adjacent cell nearest the
-    // click in screen space and walk that screen direction.
-    var run = state.run, bestDir = -1, bestDist = 1e9;
-    for (var s = 0; s < 4; s++) {
-      var d = TM.screenToMaze(s, run.orientation);
-      var nx = run.px + TM.DIRS[d].dx, ny = run.py + TM.DIRS[d].dy;
-      if (nx < 0 || ny < 0 || nx >= run.maze.cols || ny >= run.maze.rows) continue;
-      var c = TM.cellToScreen(run, nx, ny);
-      var dist = Math.hypot(p.x - c.x, p.y - c.y);
-      if (dist < bestDist) { bestDist = dist; bestDir = s; }
-    }
-    if (bestDir >= 0 && bestDist < 130) handleEvents(TM.move(run, bestDir));
-  });
+  state.finished = true;
+  state.score += Math.max(0, Math.round((state.level.par - state.elapsed) * 5)) + 300;
+  gradeRun();
+  Sound.finish();
+}
 
-  function resize() {
-    var dpr = Math.min(2, window.devicePixelRatio || 1);
-    var scale = Math.min(window.innerWidth / 1600, window.innerHeight / 1000);
-    canvas.width = Math.round(1600 * scale * dpr);
-    canvas.height = Math.round(1000 * scale * dpr);
-    canvas.style.width = Math.round(1600 * scale) + 'px';
-    canvas.style.height = Math.round(1000 * scale) + 'px';
-    ctx.setTransform(canvas.width / 1600, 0, 0, canvas.height / 1000, 0, 0);
+function tryMove(dir) {
+  if (state.busy || state.finished) return;
+  if (!state.running) { state.running = true; state.startedAt = performance.now(); }
+  if (!canMove(state.maze, state.px, state.py, dir)) {
+    Sound.bump();
+    return;
   }
-  window.addEventListener('resize', resize);
-  resize();
-
-  var last = performance.now();
-  function frame(now) {
-    var dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    if (state.frozen) dt = 0;
-    TM.uiButtons = [];
-    if (state.screen === 'title') {
-      state.titleT += dt;
-      state.demoRun.now += dt;
-      TM.renderTitle(ctx, state);
-    } else {
-      handleEvents(TM.update(state.run, dt));
-      TM.renderPlay(ctx, state);
-    }
-    requestAnimationFrame(frame);
+  state.px += dir.dx; state.py += dir.dy; state.steps++;
+  Sound.step();
+  markVisited(state.px, state.py);
+  collectHere();
+  if (state.px === state.exit.x && state.py === state.exit.y) { checkExit(); return; }
+  // The law: a dead end turns the world.
+  if (isDeadEnd(state.maze.cells[state.py][state.px])) {
+    state.wrongTurns++;
+    state.score = Math.max(0, state.score - 40);
+    turnMaze(state.wrongTurns % 2 === 1 ? 1 : -1, 'dead');
   }
+}
 
-  // ---- Screenshot staging -------------------------------------------------
-  // Chart a believable portion of the maze: BFS layers from the start plus
-  // the trail a player would have walked, gems/key state untouched.
-  function stageExplored(run, fraction) {
-    var maze = run.maze;
-    var dist = TM.distances(maze, maze.start.x, maze.start.y);
-    var max = 0;
-    dist.forEach(function (d) { if (d > max) max = d; });
-    var limit = max * fraction;
-    for (var y = 0; y < maze.rows; y++) {
-      for (var x = 0; x < maze.cols; x++) {
-        if (dist[TM.idx(maze, x, y)] <= limit) TM.reveal(run, x, y);
-      }
-    }
-    var route = TM.shortestPath(maze, maze.start.x, maze.start.y, maze.exit.x, maze.exit.y);
-    var stop = Math.max(2, Math.floor(route.length * fraction));
-    run.trail = route.slice(0, stop);
-    var at = route[stop - 1];
-    run.px = at.x; run.py = at.y; run.rx = at.x; run.ry = at.y;
-    run.trail.forEach(function (c) { TM.reveal(run, c.x, c.y); });
+function handTurn(dir) {
+  if (state.busy || state.finished) return;
+  if (state.handTurns <= 0) { toast('NO HAND-TURNS LEFT — DOWN DECIDES NOW'); Sound.bump(); return; }
+  state.handTurns--;
+  if (!state.running) { state.running = true; state.startedAt = performance.now(); }
+  turnMaze(dir, 'hand');
+}
+
+const KEY_DIRS = {
+  ArrowUp: DIRS[0], KeyW: DIRS[0],
+  ArrowRight: DIRS[1], KeyD: DIRS[1],
+  ArrowDown: DIRS[2], KeyS: DIRS[2],
+  ArrowLeft: DIRS[3], KeyA: DIRS[3],
+};
+
+window.addEventListener('keydown', event => {
+  if (KEY_DIRS[event.code]) { event.preventDefault(); tryMove(KEY_DIRS[event.code]); }
+  else if (event.code === 'KeyQ') handTurn(-1);
+  else if (event.code === 'KeyE') handTurn(1);
+  else if (event.code === 'KeyR') startLevel(state.levelIndex, false);
+  else if (event.code === 'Enter' && state.finished) {
+    const next = state.levelIndex + 1;
+    if (next >= LEVELS.length) startLevel(0, false);
+    else startLevel(next, true);
   }
+});
 
-  function stageShot(name) {
-    state.frozen = true;
-    state.screen = 'play';
-    var run;
-    if (name === 'cover') {
-      run = TM.newRun(2); // The Gold Key, 15x12
-      stageExplored(run, 0.52);
-      run.orientation = 1; run.angle = Math.PI / 2; // world already turned once
-      run.elapsed = 83.4; run.steps = 47; run.turns = 3; run.wrongTurns = 2;
-      run.falls = 2; run.manualLeft = 2; run.started = true; run.now = 12.3;
-      run.gems = 2;
-      run.maze.gems.slice(0, 2).forEach(function (g) {
-        run.gemsTaken[TM.idx(run.maze, g.x, g.y)] = true;
-        TM.reveal(run, g.x, g.y);
-      });
-      [4, 9, 14].forEach(function (i) {
-        var c = run.trail[Math.min(i, run.trail.length - 1)];
-        if (c) run.chalk[TM.idx(run.maze, c.x, c.y)] = true;
-      });
-      run.faceDir = 1;
-    } else if (name === 'rotate') {
-      run = TM.newRun(3); // Gravity Debt, 17x14
-      stageExplored(run, 0.42);
-      run.orientation = 1;
-      run.angle = 0.68; // mid-swing, frozen
-      run.turning = { from: 0, to: Math.PI / 2, t: 0.43, dur: 0.55, cause: 'wrong' };
-      run.elapsed = 96.2; run.steps = 61; run.turns = 4; run.wrongTurns = 3;
-      run.falls = 3; run.manualLeft = 2; run.started = true; run.now = 20.7;
-      run.gems = 1;
-      run.maze.gems.slice(0, 1).forEach(function (g) {
-        run.gemsTaken[TM.idx(run.maze, g.x, g.y)] = true;
-      });
-      TM.say(run, 'WRONG TURN! The maze turns 90° — down has moved.', 99);
-      run.faceDir = 2;
-    } else if (name === 'key') {
-      run = TM.newRun(4); // Two Turns Left, 19x15
-      stageExplored(run, 0.68);
-      run.hasKey = true;
-      // Stand beside the gate, key in hand, about to open it.
-      var gate = run.maze.gate;
-      var placed = false;
-      for (var d = 0; d < 4 && !placed; d++) {
-        var nx = gate.x + TM.DIRS[d].dx, ny = gate.y + TM.DIRS[d].dy;
-        if (TM.canStep(run.maze, gate.x, gate.y, d, true) &&
-            !(nx === run.maze.exit.x && ny === run.maze.exit.y)) {
-          run.px = nx; run.py = ny; run.rx = nx; run.ry = ny; placed = true;
+// Clicking a neighbouring cell walks there; clicking the bearer
+// spends a hand-turn toward the click side.
+canvas.addEventListener('click', event => {
+  if (state.busy || state.finished) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = (event.clientX - rect.left) * (VIEW.w / rect.width);
+  const my = (event.clientY - rect.top) * (VIEW.h / rect.height);
+  const geo = cellGeometry(state.maze);
+  const cx = Math.floor((mx - geo.ox) / geo.size);
+  const cy = Math.floor((my - geo.oy) / geo.size);
+  const dx = cx - state.px, dy = cy - state.py;
+  if (Math.abs(dx) + Math.abs(dy) === 1) {
+    tryMove(DIRS.find(d => d.dx === dx && d.dy === dy));
+  }
+});
+
+// Screenshot staging: ?shot=cover|rotate|key|finish poses a real
+// mid-run state so the cover shows the game at its most complete.
+function stageShot(kind) {
+  if (kind === 'cover') {
+    startLevel(6, false);
+    // Walk a real path part-way, exploring ~43% of the map.
+    const dist = distancesFrom(state.maze, state.exit.x, state.exit.y);
+    let { x, y } = { x: 0, y: 0 };
+    const total = state.maze.cols * state.maze.rows;
+    let explored = 1;
+    const rand = mulberry32(4242);
+    while (explored < total * 0.43) {
+      const options = DIRS.filter(d => canMove(state.maze, x, y, d));
+      const toward = options.filter(d => dist[y + d.dy][x + d.dx] < dist[y][x]);
+      const pick = (toward.length && rand() < 0.72)
+        ? toward[Math.floor(rand() * toward.length)]
+        : options[Math.floor(rand() * options.length)];
+      x += pick.dx; y += pick.dy;
+      if (!state.maze.cells[y][x].visited) { state.maze.cells[y][x].visited = true; explored++; state.trail.push({ x, y }); }
+      if (x === state.exit.x && y === state.exit.y) break;
+    }
+    state.px = x; state.py = y;
+    state.gems[0].taken = true; state.gems[1].taken = true;
+    state.gemsTaken = 2; state.wrongTurns = 3; state.handTurns = 1;
+    state.score = 460; state.elapsed = 58; state.running = false;
+    state.hasKey = true; if (state.key) state.key.taken = true;
+    if (state.gate) state.gate.open = true;
+    toast('WRONG TURN — THE MAZE TURNS 90° · YOU FELL 4', 60000);
+  } else if (kind === 'rotate') {
+    stageShot('cover');
+    state.spin = { angle: Math.PI / 5.2 };
+    toast('THE WORLD TURNS — GRAVITY REWRITES DOWN', 60000);
+  } else if (kind === 'key') {
+    startLevel(2, false);
+    state.px = state.key.x; state.py = state.key.y;
+    state.hasKey = true; state.key.taken = true;
+    const dist = distancesFrom(state.maze, 0, 0);
+    for (let cy = 0; cy < state.maze.rows; cy++)
+      for (let cx = 0; cx < state.maze.cols; cx++)
+        if (dist[cy][cx] >= 0 && dist[cy][cx] < 14) {
+          state.maze.cells[cy][cx].visited = true;
+          state.trail.push({ x: cx, y: cy });
         }
-      }
-      TM.reveal(run, run.px, run.py);
-      TM.reveal(run, gate.x, gate.y);
-      TM.reveal(run, run.maze.exit.x, run.maze.exit.y);
-      run.elapsed = 121.6; run.steps = 88; run.turns = 5; run.wrongTurns = 3;
-      run.falls = 4; run.manualLeft = 1; run.started = true; run.now = 31.4;
-      run.gems = 3;
-      run.maze.gems.slice(0, 3).forEach(function (g) {
-        run.gemsTaken[TM.idx(run.maze, g.x, g.y)] = true;
-        TM.reveal(run, g.x, g.y);
-      });
-      TM.say(run, 'GOLD KEY! The exit gate is open.', 99);
-      run.faceDir = 1;
-    } else if (name === 'finish') {
-      run = TM.newRun(2);
-      stageExplored(run, 0.85);
-      run.px = run.maze.exit.x; run.py = run.maze.exit.y;
-      run.rx = run.px; run.ry = run.py;
-      run.hasKey = true; run.finished = true; run.started = true;
-      run.elapsed = 74.2; run.steps = 58; run.turns = 4; run.wrongTurns = 2;
-      run.falls = 3; run.manualLeft = 1; run.now = 40.1; run.gems = 4;
-      run.maze.gems.forEach(function (g) {
-        run.gemsTaken[TM.idx(run.maze, g.x, g.y)] = true;
-      });
-      state.best = { 2: 81.5 };
-      // Confetti frozen mid-air around the exit.
-      var colors = ['#ff6b57', '#f2b705', '#1fa855', '#7c4dff', '#0f766e'];
-      var rand = TM.rng(777);
-      for (var i = 0; i < 90; i++) {
-        run.particles.push({
-          x: run.px + 0.5 + (rand() - 0.5) * 7,
-          y: run.py + 0.5 + (rand() - 0.5) * 5,
-          vx: 0, vy: 0, life: 10, t: rand() * 4,
-          color: colors[i % colors.length],
-          size: 0.06 + rand() * 0.08,
-        });
-      }
-    } else {
-      return;
-    }
-    state.run = run;
+    state.wrongTurns = 2; state.score = 310; state.elapsed = 41;
+    toast('KEY IN HAND — THE GATE WILL OPEN', 60000);
+  } else if (kind === 'finish') {
+    startLevel(6, false);
+    state.px = state.exit.x; state.py = state.exit.y;
+    state.gate.open = true; state.hasKey = true; state.key.taken = true;
+    for (const row of state.maze.cells) for (const c of row) c.visited = true;
+    state.gems.forEach((g, i) => { if (i < 5) g.taken = true; });
+    state.gemsTaken = 5; state.wrongTurns = 3; state.elapsed = 92; state.score = 1240;
+    state.finished = true;
+    gradeRun();
   }
+}
 
-  var shot = new URLSearchParams(location.search).get('shot');
-  if (shot) stageShot(shot);
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) stageShot(shot); else startLevel(0, false);
 
+function frame(now) {
+  if (state.running && !state.finished) {
+    state.elapsed = (now - state.startedAt) / 1000;
+  }
+  renderFrame(ctx, state, now);
   requestAnimationFrame(frame);
-})();
+}
+requestAnimationFrame(frame);
