@@ -1,7 +1,7 @@
-// maze-gen.js — seeded maze generation, rotation and gravity.
-// A maze is a grid of cells; each cell knows its four walls. Rotating
-// the maze turns every wall with it, then gravity drops the bearer
-// down until a floor stops the fall. Down is wherever the maze says.
+// maze-gen.js — seeded maze generation and road distances.
+// A maze is a grid of cells; each cell knows its four walls. The
+// breadth-first distances are the game's arithmetic: how far the
+// exit is, how far behind you the Warden walks, what a gem costs.
 'use strict';
 
 // Small deterministic PRNG so every level is the same maze every run.
@@ -102,39 +102,3 @@ function distancesFrom(maze, sx, sy) {
   return dist;
 }
 
-// Rotate the whole maze 90 degrees. dir = +1 clockwise, -1 counter.
-// Every wall turns with its cell; the exit, gems and key ride along.
-function rotateMaze(maze, dir) {
-  const { cols, rows, cells } = maze;
-  const next = [];
-  for (let y = 0; y < cols; y++) {
-    const row = [];
-    for (let x = 0; x < rows; x++) row.push(blankCell(x, y));
-    next.push(row);
-  }
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const c = cells[y][x];
-      const nx = dir > 0 ? rows - 1 - y : y;
-      const ny = dir > 0 ? x : cols - 1 - x;
-      const t = next[ny][nx];
-      if (dir > 0) { t.n = c.w; t.e = c.n; t.s = c.e; t.w = c.s; }
-      else { t.n = c.e; t.e = c.s; t.s = c.w; t.w = c.n; }
-      t.visited = c.visited;
-    }
-  }
-  return { cols: rows, rows: cols, cells: next };
-}
-
-function rotatePoint(x, y, cols, rows, dir) {
-  return dir > 0 ? { x: rows - 1 - y, y: x } : { x: y, y: cols - 1 - x };
-}
-
-// After a turn, gravity takes the bearer: fall down through open
-// floors until stone stops the fall. Returns the landing cell and
-// how many cells the fall carried them.
-function applyGravity(maze, x, y) {
-  let fell = 0;
-  while (canMove(maze, x, y, DIRS[2])) { y++; fell++; }
-  return { x, y, fell };
-}

@@ -1,29 +1,47 @@
-// levels.js — the twelve descents of THE TURNING MAZE.
-// Each level is harder for a stated reason: bigger grid, more dead ends
-// seeded with gems, fewer hand-turns in reserve, a key and gate from
-// level 3, and a par time the grade is measured against.
+// levels.js — the twenty-four depths of HE WALKS WHEN YOU WALK.
+// Each depth is harder for a stated reason: bigger grid, more gems
+// worth the detour, a warden who starts closer, fewer tools in the
+// belt, a key and gate from depth 3, and a par time the grade is
+// measured against. The warden always walks one cell per step you
+// take — depth only decides how much road he starts with.
 'use strict';
 
-const LEVELS = [
-  { name: 'THE FIRST TURN',   cols: 11, rows: 9,  seed: 1103, gems: 3, handTurns: 4, keyGate: false, par: 45 },
-  { name: 'LANTERN STAIR',    cols: 13, rows: 9,  seed: 2207, gems: 4, handTurns: 4, keyGate: false, par: 55 },
-  { name: 'THE LOCKED DEEP',  cols: 13, rows: 11, seed: 3311, gems: 4, handTurns: 3, keyGate: true,  par: 70 },
-  { name: 'DROWNED ARCHIVE',  cols: 15, rows: 11, seed: 4417, gems: 5, handTurns: 3, keyGate: true,  par: 80 },
-  { name: 'EMBER VAULT',      cols: 15, rows: 11, seed: 5521, gems: 5, handTurns: 3, keyGate: true,  par: 85 },
-  { name: 'THE GILDED PIT',   cols: 17, rows: 11, seed: 6623, gems: 6, handTurns: 2, keyGate: true,  par: 95 },
-  { name: 'MOTH AND MORTAR',  cols: 17, rows: 13, seed: 7727, gems: 6, handTurns: 2, keyGate: true,  par: 105 },
-  { name: 'TIDEGLASS DEEP',   cols: 17, rows: 13, seed: 8831, gems: 7, handTurns: 2, keyGate: true,  par: 110 },
-  { name: 'THE NINTH DOOR',   cols: 19, rows: 13, seed: 9937, gems: 7, handTurns: 2, keyGate: true,  par: 120 },
-  { name: 'ASHEN SPIRAL',     cols: 19, rows: 13, seed: 10441, gems: 8, handTurns: 1, keyGate: true, par: 130 },
-  { name: 'THE LONG FALL',    cols: 19, rows: 15, seed: 11543, gems: 8, handTurns: 1, keyGate: true, par: 140 },
-  { name: 'DOWN IS A LIE',    cols: 21, rows: 15, seed: 12647, gems: 9, handTurns: 1, keyGate: true, par: 155 },
+const DEPTH_NAMES = [
+  'THE FIRST STEP', 'HIS FOOTFALL', 'THE LOCKED DEEP', 'DROWNED ARCHIVE',
+  'THE COUNTING DARK', 'GILDED PIT', 'MOTH AND MORTAR', 'TIDEGLASS DEEP',
+  'THE NINTH DOOR', 'ASHEN SPIRAL', 'THE LONG CORRIDOR', 'HE HEARS YOU',
+  'COLD STAIR', 'THE WARDEN\'S LEDGER', 'SUNKEN CHOIR', 'IRON GARDEN',
+  'THE QUIET HUNT', 'VELVET STATIC', 'THE LAST LANTERN', 'BONE ARCADE',
+  'THE NARROWING', 'HIS HAND ON THE WALL', 'THE FINAL COUNT', 'NO STEP IS YOURS',
 ];
+
+const LEVELS = DEPTH_NAMES.map((name, i) => {
+  const tier = Math.floor(i / 4);
+  return {
+    name,
+    cols: 11 + tier * 2,
+    rows: 9 + Math.floor(tier * 1.2),
+    seed: 1103 + i * 1104,
+    gems: 3 + Math.floor(i / 3),
+    keyGate: i >= 2,
+    par: 45 + i * 7,
+    // Tool belt: snares, decoys, sprints, veils. Generous early,
+    // rationed deep, where every charge is a priced decision.
+    tools: {
+      snare: Math.max(1, 3 - Math.floor(i / 8)),
+      decoy: Math.max(1, 2 - Math.floor(i / 10)),
+      sprint: Math.max(1, 2 - Math.floor(i / 12)),
+      veil: i < 4 ? 1 : Math.max(1, 2 - Math.floor(i / 9)),
+    },
+  };
+});
 
 // Breadth the cover footer states, counted from the data above so the
 // numbers on screen are always the numbers in the game.
 const BREADTH = {
   levels: LEVELS.length,
   gems: LEVELS.reduce((sum, l) => sum + l.gems, 0),
-  handTurns: LEVELS.reduce((sum, l) => sum + l.handTurns, 0),
+  tools: LEVELS.reduce((sum, l) =>
+    sum + l.tools.snare + l.tools.decoy + l.tools.sprint + l.tools.veil, 0),
   lockedLevels: LEVELS.filter(l => l.keyGate).length,
 };

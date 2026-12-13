@@ -1,6 +1,6 @@
 // render.js — the painted frame: a lantern-lit stone deep, the maze
 // as carved rock, the law priced on a banner, the dilemma in a card,
-// and a minimap that fills gold as the bearer explores.
+// the Warden on the road behind you, and a minimap that fills gold.
 'use strict';
 
 const VIEW = { w: 1280, h: 800, mazeX: 36, mazeY: 118, mazeW: 856, mazeH: 596, panelX: 916, panelW: 328 };
@@ -98,7 +98,7 @@ function paintMaze(ctx, state, t) {
   roundRect(ctx, ox - 12, oy - 14, size * maze.cols + 24, size * maze.rows + 28, 14); ctx.fill();
   ctx.strokeStyle = 'rgba(242,193,78,0.35)'; ctx.lineWidth = 2; ctx.stroke();
 
-  const rand = seededRand(state.level.seed * 31 + state.orientation * 7);
+  const rand = seededRand(state.level.seed * 31);
   for (let y = 0; y < maze.rows; y++) {
     for (let x = 0; x < maze.cols; x++) {
       const cell = maze.cells[y][x];
@@ -156,13 +156,16 @@ function paintMaze(ctx, state, t) {
   for (const gem of state.gems) if (!gem.taken) paintGem(ctx, geo, gem, t);
   if (state.key && !state.key.taken) paintKey(ctx, geo, state.key, t);
   if (state.gate && !state.gate.open) paintGate(ctx, geo, state.gate);
-  // The fleeing door's trail: dashed gold from bearer to EXIT.
-  ctx.strokeStyle = 'rgba(242,193,78,0.65)'; ctx.lineWidth = 3;
+  // The hunt line: dashed red from the Warden to the bearer — the
+  // road he is closing, one cell per step you take.
+  ctx.strokeStyle = 'rgba(228,87,61,0.8)'; ctx.lineWidth = 3;
   ctx.setLineDash([8, 7]);
   ctx.beginPath();
-  ctx.moveTo(ox + (state.px + 0.5) * size, oy + (state.py + 0.5) * size);
-  ctx.lineTo(ox + (state.exit.x + 0.5) * size, oy + (state.exit.y + 0.5) * size);
+  ctx.moveTo(ox + (state.warden.x + 0.5) * size, oy + (state.warden.y + 0.5) * size);
+  ctx.lineTo(ox + (state.px + 0.5) * size, oy + (state.py + 0.5) * size);
   ctx.stroke(); ctx.setLineDash([]);
+  if (state.decoy && state.decoySteps > 0) paintDecoy(ctx, geo, state.decoy, t);
+  paintWarden(ctx, state, geo, t);
   paintBearer(ctx, state, geo, t);
   return geo;
 }
@@ -286,6 +289,73 @@ function paintBearer(ctx, state, geo, t) {
   ctx.beginPath(); ctx.ellipse(lx, ly + s * 0.05, s * 0.055, s * 0.095, 0, 0, Math.PI * 2); ctx.fill();
 }
 
+// The Warden: tall violet hood, burning eyes, chain in hand — the
+// figure who walks every step you walk, drawn bigger than the bearer
+// so the threat reads at judge size.
+function paintWarden(ctx, state, geo, t) {
+  const { size, ox, oy } = geo;
+  const cx = ox + (state.warden.x + 0.5) * size;
+  const cy = oy + (state.warden.y + 0.5) * size + Math.sin(t / 340) * 1.5;
+  const s = size;
+  const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 1.5);
+  halo.addColorStop(0, 'rgba(228,87,61,0.45)'); halo.addColorStop(1, 'rgba(228,87,61,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, s * 1.5, 0, Math.PI * 2); ctx.fill();
+  // Robe, taller and wider than the bearer's cloak.
+  ctx.fillStyle = '#2c1e4a';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - s * 0.52);
+  ctx.quadraticCurveTo(cx + s * 0.40, cy - s * 0.12, cx + s * 0.36, cy + s * 0.48);
+  ctx.lineTo(cx - s * 0.36, cy + s * 0.48);
+  ctx.quadraticCurveTo(cx - s * 0.40, cy - s * 0.12, cx, cy - s * 0.52);
+  ctx.fill();
+  ctx.fillStyle = '#3d2a63';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - s * 0.52);
+  ctx.quadraticCurveTo(cx + s * 0.22, cy - s * 0.08, cx + s * 0.18, cy + s * 0.48);
+  ctx.lineTo(cx - s * 0.04, cy + s * 0.48);
+  ctx.quadraticCurveTo(cx - s * 0.10, cy - s * 0.08, cx, cy - s * 0.52);
+  ctx.fill();
+  // Hood void and burning eyes.
+  ctx.fillStyle = '#120a24';
+  ctx.beginPath(); ctx.arc(cx, cy - s * 0.30, s * 0.22, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff5a3c';
+  ctx.beginPath(); ctx.arc(cx - s * 0.075, cy - s * 0.31, s * 0.035, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + s * 0.075, cy - s * 0.31, s * 0.035, 0, Math.PI * 2); ctx.fill();
+  // Chain trailing from his hand.
+  ctx.strokeStyle = '#8d97a8'; ctx.lineWidth = Math.max(2.5, s * 0.07); ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx + s * 0.30, cy + s * 0.05);
+  ctx.quadraticCurveTo(cx + s * 0.52, cy + s * 0.30, cx + s * 0.40, cy + s * 0.48);
+  ctx.stroke();
+  // Snare ring while frozen.
+  if (state.frozen > 0) {
+    ctx.strokeStyle = INK.teal; ctx.lineWidth = 3;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath(); ctx.arc(cx, cy + s * 0.1, s * 0.52, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = INK.teal; ctx.font = `900 ${Math.max(11, s * 0.3)}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`SNARED ${state.frozen}`, cx, cy - s * 0.62);
+  }
+  ctx.fillStyle = '#ffb59d';
+  ctx.font = `900 ${Math.max(11, s * 0.30)}px Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('WARDEN', cx, cy + s * 0.72);
+}
+
+// The false lantern a decoy leaves burning.
+function paintDecoy(ctx, geo, decoy, t) {
+  const { size, ox, oy } = geo;
+  const cx = ox + (decoy.x + 0.5) * size, cy = oy + (decoy.y + 0.5) * size;
+  const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 1.1);
+  halo.addColorStop(0, 'rgba(255,205,105,0.5)'); halo.addColorStop(1, 'rgba(255,205,105,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, size * 1.1, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#1b2f3d'; roundRect(ctx, cx - size * 0.13, cy - size * 0.16, size * 0.26, size * 0.36, 4); ctx.fill();
+  ctx.strokeStyle = INK.teal; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#ffd98a';
+  ctx.beginPath(); ctx.ellipse(cx, cy + size * 0.02, size * 0.065, size * 0.11, 0, 0, Math.PI * 2); ctx.fill();
+}
+
 function formatTime(seconds) {
   const m = Math.floor(seconds / 60), s = Math.floor(seconds % 60);
   return `${m}:${String(s).padStart(2, '0')}`;
@@ -296,14 +366,14 @@ function paintBanner(ctx, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = INK.parchment;
   ctx.font = '900 44px Georgia, serif';
-  ctx.fillText('THE EXIT FLEES', 36, 58);
+  ctx.fillText('HE WALKS WHEN YOU WALK', 36, 58);
   ctx.fillStyle = INK.gold;
   ctx.font = '900 25px Georgia, serif';
-  ctx.fillText('1 WRONG TURN = 90°  ·  THE EXIT FLEES TO THE FARTHEST DEAD END', 38, 92);
+  ctx.fillText(`1 STEP YOU = 1 STEP HIM · HE IS ${state.wardenDist} CELLS BEHIND YOU`, 38, 92);
   ctx.textAlign = 'right';
   ctx.fillStyle = INK.muted;
   ctx.font = '700 17px Georgia, serif';
-  ctx.fillText(`LEVEL ${state.levelIndex + 1} / ${LEVELS.length} — ${state.level.name}`, VIEW.w - 36, 52);
+  ctx.fillText(`DEPTH ${state.levelIndex + 1} / ${LEVELS.length} — ${state.level.name}`, VIEW.w - 36, 52);
   ctx.fillStyle = INK.parchment;
   ctx.font = '900 24px Georgia, serif';
   ctx.fillText(`TIME ${formatTime(state.elapsed)}   PAR ${formatTime(state.level.par)}`, VIEW.w - 36, 86);
@@ -317,47 +387,76 @@ function paintPanel(ctx, state) {
   ctx.strokeStyle = 'rgba(242,193,78,0.4)'; ctx.lineWidth = 2; ctx.stroke();
 
   // Dilemma card: the live choice, priced both ways, loser named.
+  // The nearest gem is priced in road the Warden closes.
   const dx = x + 16, dw = w - 32;
+  const price = nearestGemPrice();
   ctx.fillStyle = 'rgba(58,32,18,0.85)';
-  roundRect(ctx, dx, VIEW.mazeY + 16, dw, 148, 12); ctx.fill();
+  roundRect(ctx, dx, VIEW.mazeY + 14, dw, 132, 12); ctx.fill();
   ctx.strokeStyle = INK.amber; ctx.lineWidth = 2; ctx.stroke();
   ctx.textAlign = 'left';
   ctx.fillStyle = INK.gold; ctx.font = '900 19px Georgia, serif';
-  ctx.fillText('THE GEM OR THE DOOR?', dx + 14, VIEW.mazeY + 44);
+  ctx.fillText('THE GEM OR THE ROAD?', dx + 14, VIEW.mazeY + 42);
   ctx.fillStyle = INK.parchment; ctx.font = '700 16.5px Georgia, serif';
-  ctx.fillText('Take the gem:  +150 pts', dx + 14, VIEW.mazeY + 74);
+  ctx.fillText(price ? `Detour to gem:  +150 pts` : 'All gems taken: run for the door', dx + 14, VIEW.mazeY + 70);
   ctx.fillStyle = INK.red;
-  ctx.fillText('…maze TURNS 90°, EXIT FLEES', dx + 14, VIEW.mazeY + 100);
-  ctx.fillStyle = INK.muted; ctx.font = '700 15px Georgia, serif';
-  ctx.fillText(`Exit is ${state.exitDist} cells away. It runs farther.`, dx + 14, VIEW.mazeY + 126);
-  ctx.fillStyle = INK.teal;
-  ctx.fillText('Walk away: door stays where it is.', dx + 14, VIEW.mazeY + 150);
+  ctx.fillText(price ? `…he closes ${price.d * 2} cells behind you` : `…he is ${state.wardenDist} cells behind you`, dx + 14, VIEW.mazeY + 96);
+  ctx.fillStyle = INK.teal; ctx.font = '700 15px Georgia, serif';
+  ctx.fillText(`Walk straight: exit ${state.exitDist} cells, he stays ${state.wardenDist} back.`, dx + 14, VIEW.mazeY + 122);
 
   // Counters.
+  const hearts = '♥'.repeat(state.hearts) + '♡'.repeat(Math.max(0, 3 - state.hearts));
   const rows = [
-    ['EXIT DISTANCE', `${state.exitDist} CELLS`, INK.red],
-    ['WRONG TURNS', String(state.wrongTurns), INK.red],
-    ['HAND-TURNS LEFT', `${state.handTurns}  (Q / E)`, INK.gold],
+    ['WARDEN BEHIND YOU', `${state.wardenDist} CELLS`, INK.red],
+    ['EXIT AHEAD', `${state.exitDist} CELLS`, INK.gold],
+    ['HEARTS', hearts, INK.red],
     ['GEMS', `${state.gemsTaken} / ${state.gems.length}`, INK.teal],
     ['KEY', state.level.keyGate ? (state.hasKey ? 'IN HAND' : 'NOT FOUND') : 'NO GATE', INK.parchment],
     ['SCORE', String(state.score), INK.gold],
   ];
-  let ry = VIEW.mazeY + 196;
+  let ry = VIEW.mazeY + 176;
   for (const [label, value, color] of rows) {
-    ctx.fillStyle = INK.muted; ctx.font = '700 14px Georgia, serif'; ctx.textAlign = 'left';
+    ctx.fillStyle = INK.muted; ctx.font = '700 13.5px Georgia, serif'; ctx.textAlign = 'left';
     ctx.fillText(label, dx + 2, ry);
-    ctx.fillStyle = color; ctx.font = '900 19px Georgia, serif'; ctx.textAlign = 'right';
+    ctx.fillStyle = color; ctx.font = '900 18px Georgia, serif'; ctx.textAlign = 'right';
     ctx.fillText(value, dx + dw - 2, ry);
     ctx.strokeStyle = 'rgba(157,184,196,0.18)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(dx, ry + 9); ctx.lineTo(dx + dw, ry + 9); ctx.stroke();
-    ry += 33;
+    ctx.beginPath(); ctx.moveTo(dx, ry + 8); ctx.lineTo(dx + dw, ry + 8); ctx.stroke();
+    ry += 29;
   }
 
-  paintMinimap(ctx, state, dx, ry + 8, dw);
+  paintToolBelt(ctx, state, dx, ry + 2, dw);
+  paintMinimap(ctx, state, dx, ry + 102, dw);
 
   // Controls line.
-  ctx.fillStyle = INK.muted; ctx.font = '700 14.5px Georgia, serif'; ctx.textAlign = 'center';
-  ctx.fillText('ARROWS / WASD move · Q E hand-turn · R restart', x + w / 2, VIEW.mazeY + VIEW.mazeH - 16);
+  ctx.fillStyle = INK.muted; ctx.font = '700 14px Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillText('ARROWS / WASD move · 1-4 tools · R restart', x + w / 2, VIEW.mazeY + VIEW.mazeH - 14);
+}
+
+// The tool belt: four ways to bend the law, charges showing.
+function paintToolBelt(ctx, state, x, y, w) {
+  const tools = [
+    ['1 SNARE', 'he freezes 5', state.tools.snare, state.frozen > 0],
+    ['2 DECOY', 'he hunts false light', state.tools.decoy, state.decoySteps > 0],
+    ['3 SPRINT', '4 steps unanswered', state.tools.sprint, state.sprintSteps > 0],
+    ['4 VEIL', 'he walks blind 6', state.tools.veil, state.veilSteps > 0],
+  ];
+  const cw = (w - 8) / 2, ch = 42;
+  tools.forEach(([name, desc, count, active], i) => {
+    const cx = x + (i % 2) * (cw + 8), cy = y + Math.floor(i / 2) * (ch + 6);
+    ctx.fillStyle = active ? 'rgba(47,212,196,0.28)' : 'rgba(20,40,56,0.9)';
+    roundRect(ctx, cx, cy, cw, ch, 9); ctx.fill();
+    ctx.strokeStyle = active ? INK.teal : 'rgba(242,193,78,0.45)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = count > 0 ? INK.parchment : INK.muted;
+    ctx.font = '900 15px Georgia, serif';
+    ctx.fillText(name, cx + 10, cy + 19);
+    ctx.fillStyle = INK.muted; ctx.font = '700 11.5px Georgia, serif';
+    ctx.fillText(desc, cx + 10, cy + 35);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = count > 0 ? INK.gold : INK.red;
+    ctx.font = '900 19px Georgia, serif';
+    ctx.fillText(`×${count}`, cx + cw - 10, cy + 27);
+  });
 }
 
 // The map that fills: explored cells gold, bearer red, exit a door.
@@ -370,7 +469,7 @@ function paintMinimap(ctx, state, x, y, w) {
   ctx.fillText('MAP', x + 2, y + 4);
   ctx.textAlign = 'right'; ctx.fillStyle = INK.gold;
   ctx.fillText(`${pct}% EXPLORED`, x + w - 2, y + 4);
-  const mh = 150;
+  const mh = 92;
   const cell = Math.min(w / maze.cols, mh / maze.rows);
   const ox = x + (w - cell * maze.cols) / 2, oy = y + 14;
   ctx.fillStyle = 'rgba(4,12,20,0.9)';
@@ -385,6 +484,11 @@ function paintMinimap(ctx, state, x, y, w) {
   }
   ctx.fillStyle = '#ffe9a8';
   ctx.fillRect(ox + state.exit.x * cell - 1, oy + state.exit.y * cell - 1, cell + 2, cell + 2);
+  ctx.fillStyle = INK.violet;
+  ctx.beginPath();
+  ctx.arc(ox + (state.warden.x + 0.5) * cell, oy + (state.warden.y + 0.5) * cell, Math.max(3, cell * 0.46), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = INK.red; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.fillStyle = INK.red;
   ctx.beginPath();
   ctx.arc(ox + (state.px + 0.5) * cell, oy + (state.py + 0.5) * cell, Math.max(3, cell * 0.42), 0, Math.PI * 2);
@@ -401,7 +505,7 @@ function paintFooter(ctx) {
   ctx.fillStyle = INK.parchment;
   ctx.font = '900 20px Georgia, serif';
   ctx.fillText(
-    `${BREADTH.levels} LEVELS · ${BREADTH.gems} GEMS · ${BREADTH.lockedLevels} KEY-GATED DEPTHS · ${BREADTH.handTurns} HAND-TURNS · EVERY TURN, THE EXIT FLEES`,
+    `${BREADTH.levels} DEPTHS · ${BREADTH.gems} GEMS · ${BREADTH.tools} TOOL CHARGES · ${BREADTH.lockedLevels} KEY-GATED · 3 HEARTS · HE WALKS WHEN YOU WALK`,
     VIEW.w / 2, VIEW.h - 33);
 }
 
@@ -415,37 +519,24 @@ function paintFinish(ctx, state) {
   ctx.strokeStyle = INK.gold; ctx.lineWidth = 3; ctx.stroke();
   ctx.textAlign = 'center';
   ctx.fillStyle = INK.gold; ctx.font = '900 46px Georgia, serif';
-  ctx.fillText(state.levelIndex + 1 >= LEVELS.length ? 'YOU ESCAPED THE DEEP' : 'THE DOOR OPENS', VIEW.w / 2, y + 72);
+  ctx.fillText(state.dead ? 'HE TOOK THE LANTERN' : (state.levelIndex + 1 >= LEVELS.length ? 'YOU OUTWALKED HIM' : 'THE DOOR OPENS'), VIEW.w / 2, y + 72);
   ctx.fillStyle = INK.parchment; ctx.font = '900 92px Georgia, serif';
   ctx.fillText(state.grade, VIEW.w / 2, y + 176);
   ctx.font = '700 21px Georgia, serif'; ctx.fillStyle = INK.muted;
   const lines = [
     `TIME ${formatTime(state.elapsed)}  ·  PAR ${formatTime(state.level.par)}`,
-    `WRONG TURNS ${state.wrongTurns}  ·  GEMS ${state.gemsTaken}/${state.gems.length}  ·  SCORE ${state.score}`,
+    `CAUGHT ${state.caught}×  ·  GEMS ${state.gemsTaken}/${state.gems.length}  ·  SCORE ${state.score}`,
     state.gradeNote,
   ];
   lines.forEach((line, i) => ctx.fillText(line, VIEW.w / 2, y + 228 + i * 36));
   ctx.fillStyle = INK.teal; ctx.font = '900 20px Georgia, serif';
-  ctx.fillText(state.levelIndex + 1 >= LEVELS.length ? 'ENTER — descend again from level 1' : 'ENTER — next level down', VIEW.w / 2, y + h - 34);
+  ctx.fillText(state.dead || state.levelIndex + 1 >= LEVELS.length ? 'ENTER — walk the deep again from depth 1' : 'ENTER — next depth down', VIEW.w / 2, y + h - 34);
 }
 
 function renderFrame(ctx, state, t) {
   paintBackdrop(ctx, state, t);
   paintBanner(ctx, state);
-  // Rotation animation turns the whole board around its centre.
-  if (state.spin) {
-    const geo = cellGeometry(state.maze);
-    const cx = geo.ox + (geo.size * state.maze.cols) / 2;
-    const cy = geo.oy + (geo.size * state.maze.rows) / 2;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(state.spin.angle);
-    ctx.translate(-cx, -cy);
-    paintMaze(ctx, state, t);
-    ctx.restore();
-  } else {
-    paintMaze(ctx, state, t);
-  }
+  paintMaze(ctx, state, t);
   paintPanel(ctx, state);
   paintFooter(ctx);
   if (state.finished) paintFinish(ctx, state);
