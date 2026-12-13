@@ -117,6 +117,21 @@ function paintMaze(ctx, state, t) {
         ctx.fillStyle = 'rgba(242,193,78,0.13)';
         ctx.fillRect(px + 2, py + 2, size - 4, size - 4);
       }
+      // Painted floor: per-cell seeded crack, puddle, moss, dust.
+      const fh = hash2(x, y, state.level.seed);
+      if (fh > 0.62) paintCrack(ctx, px, py, size, state.level.seed * 1000 + y * 131 + x);
+      if (fh < 0.20) paintPuddle(ctx, px, py, size, state.level.seed * 2000 + y * 137 + x, t);
+      if (fh > 0.80) paintMoss(ctx, px, py, size, state.level.seed * 3000 + y * 139 + x);
+      const dust = mulberry32(state.level.seed * 4000 + y * 149 + x);
+      for (let i = 0; i < 5; i++) {
+        ctx.fillStyle = dust() > 0.5 ? 'rgba(190,220,230,0.10)' : 'rgba(0,0,0,0.22)';
+        ctx.fillRect(px + dust() * size, py + dust() * size, 1.6, 1.6);
+      }
+      // Bevel: lit top-left lip, shadow bottom-right, every slab.
+      ctx.strokeStyle = 'rgba(150,205,220,0.13)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(px + 1, py + size - 1); ctx.lineTo(px + 1, py + 1); ctx.lineTo(px + size - 1, py + 1); ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.beginPath(); ctx.moveTo(px + size - 1, py + 1); ctx.lineTo(px + size - 1, py + size - 1); ctx.lineTo(px + 1, py + size - 1); ctx.stroke();
     }
   }
   // Chalk trail through explored cells.
@@ -139,12 +154,49 @@ function paintMaze(ctx, state, t) {
       const cell = maze.cells[y][x];
       const px = ox + x * size, py = oy + y * size;
       const drawWall = (x1, y1, x2, y2) => {
+        // Cast shadow first: the wall stands proud of the slab.
+        ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = wallW + 5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x1 + 3, y1 + 5); ctx.lineTo(x2 + 3, y2 + 5); ctx.stroke();
         ctx.strokeStyle = INK.stoneLo; ctx.lineWidth = wallW + 3; ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
         ctx.strokeStyle = INK.stone; ctx.lineWidth = wallW;
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        // Dark core groove so the wall reads carved, not piped.
+        ctx.strokeStyle = 'rgba(6,18,28,0.55)'; ctx.lineWidth = Math.max(2, wallW * 0.30);
+        ctx.beginPath(); ctx.moveTo(x1, y1 + wallW * 0.16); ctx.lineTo(x2, y2 + wallW * 0.16); ctx.stroke();
         ctx.strokeStyle = INK.stoneHi; ctx.lineWidth = Math.max(2, wallW * 0.34);
         ctx.beginPath(); ctx.moveTo(x1, y1 - wallW * 0.24); ctx.lineTo(x2, y2 - wallW * 0.24); ctx.stroke();
+        // Carved stone texture along the segment: block joints,
+        // strata ticks, chips and moss, seeded by position.
+        const segSeed = Math.round(x1 * 3 + y1 * 7 + x2 + y2 * 11) + state.level.seed;
+        const sr = mulberry32(segSeed);
+        const horiz = Math.abs(y2 - y1) < Math.abs(x2 - x1);
+        for (let i = 0; i < 7; i++) {
+          const f = 0.08 + sr() * 0.84;
+          const tx = x1 + (x2 - x1) * f, ty = y1 + (y2 - y1) * f;
+          const off = (sr() - 0.5) * wallW * 0.55;
+          if (sr() > 0.72) {
+            ctx.fillStyle = `rgba(86,150,96,${0.35 + sr() * 0.35})`;
+            ctx.beginPath();
+            ctx.ellipse(tx + (horiz ? 0 : off), ty + (horiz ? off : 0), wallW * 0.30, wallW * 0.16, sr() * 3, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (sr() > 0.42) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            if (horiz) { ctx.moveTo(tx, ty - wallW * 0.42); ctx.lineTo(tx + wallW * 0.14, ty + wallW * 0.42); }
+            else { ctx.moveTo(tx - wallW * 0.42, ty); ctx.lineTo(tx + wallW * 0.42, ty + wallW * 0.14); }
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = 'rgba(190,225,235,0.20)';
+            ctx.fillRect(tx + (horiz ? 0 : off), ty + (horiz ? off : 0), 2.2, 1.6);
+          }
+        }
+        // Warm lantern kiss on the segment midpoint.
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const kiss = ctx.createRadialGradient(mx, my, 1, mx, my, size * 0.55);
+        kiss.addColorStop(0, 'rgba(255,196,92,0.10)'); kiss.addColorStop(1, 'rgba(255,196,92,0)');
+        ctx.fillStyle = kiss;
+        ctx.beginPath(); ctx.arc(mx, my, size * 0.55, 0, Math.PI * 2); ctx.fill();
       };
       if (cell.n) drawWall(px, py, px + size, py);
       if (cell.w) drawWall(px, py, px, py + size);
@@ -252,10 +304,15 @@ function paintBearer(ctx, state, geo, t) {
   const { size, ox, oy } = geo;
   const cx = ox + (state.px + 0.5) * size;
   const cy = oy + (state.py + 0.5) * size + Math.sin(t / 380) * 1.5;
-  const s = size;
+  const s = size * 1.22;
   const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 1.35);
   halo.addColorStop(0, 'rgba(255,205,105,0.42)'); halo.addColorStop(1, 'rgba(255,205,105,0)');
   ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, s * 1.35, 0, Math.PI * 2); ctx.fill();
+  // Contact shadow grounding the figure on the slab.
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.46, s * 0.34, s * 0.10, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,205,105,0.16)';
+  ctx.beginPath(); ctx.ellipse(cx + s * 0.18, cy + s * 0.46, s * 0.20, s * 0.06, 0, 0, Math.PI * 2); ctx.fill();
   // Cloak.
   ctx.fillStyle = '#8a3324';
   ctx.beginPath();
@@ -271,6 +328,19 @@ function paintBearer(ctx, state, geo, t) {
   ctx.lineTo(cx - s * 0.05, cy + s * 0.42);
   ctx.quadraticCurveTo(cx - s * 0.10, cy - s * 0.05, cx, cy - s * 0.42);
   ctx.fill();
+  // Cloak folds: dark seams and a warm rim on the lantern side.
+  ctx.strokeStyle = 'rgba(60,16,8,0.65)'; ctx.lineWidth = Math.max(1.6, s * 0.035); ctx.lineCap = 'round';
+  for (const fx of [-0.18, -0.02, 0.12]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + s * fx, cy - s * 0.08);
+    ctx.quadraticCurveTo(cx + s * (fx + 0.05), cy + s * 0.18, cx + s * (fx + 0.02), cy + s * 0.40);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,190,110,0.85)'; ctx.lineWidth = Math.max(2, s * 0.045);
+  ctx.beginPath();
+  ctx.moveTo(cx + s * 0.10, cy - s * 0.38);
+  ctx.quadraticCurveTo(cx + s * 0.34, cy - s * 0.08, cx + s * 0.30, cy + s * 0.40);
+  ctx.stroke();
   // Hood and face.
   ctx.fillStyle = '#6e281b';
   ctx.beginPath(); ctx.arc(cx, cy - s * 0.24, s * 0.21, 0, Math.PI * 2); ctx.fill();
@@ -296,10 +366,15 @@ function paintWarden(ctx, state, geo, t) {
   const { size, ox, oy } = geo;
   const cx = ox + (state.warden.x + 0.5) * size;
   const cy = oy + (state.warden.y + 0.5) * size + Math.sin(t / 340) * 1.5;
-  const s = size;
+  const s = size * 1.30;
   const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 1.5);
   halo.addColorStop(0, 'rgba(228,87,61,0.45)'); halo.addColorStop(1, 'rgba(228,87,61,0)');
   ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, s * 1.5, 0, Math.PI * 2); ctx.fill();
+  // Contact shadow, wider and colder than the bearer's.
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.52, s * 0.42, s * 0.12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(122,95,176,0.20)';
+  ctx.beginPath(); ctx.ellipse(cx, cy + s * 0.52, s * 0.28, s * 0.07, 0, 0, Math.PI * 2); ctx.fill();
   // Robe, taller and wider than the bearer's cloak.
   ctx.fillStyle = '#2c1e4a';
   ctx.beginPath();
@@ -315,12 +390,39 @@ function paintWarden(ctx, state, geo, t) {
   ctx.lineTo(cx - s * 0.04, cy + s * 0.48);
   ctx.quadraticCurveTo(cx - s * 0.10, cy - s * 0.08, cx, cy - s * 0.52);
   ctx.fill();
+  // Robe folds in three tones and a cold violet rim opposite the light.
+  ctx.strokeStyle = 'rgba(10,4,26,0.75)'; ctx.lineWidth = Math.max(1.8, s * 0.04); ctx.lineCap = 'round';
+  for (const fx of [-0.22, -0.05, 0.10]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + s * fx, cy - s * 0.10);
+    ctx.quadraticCurveTo(cx + s * (fx - 0.04), cy + s * 0.20, cx + s * (fx + 0.01), cy + s * 0.46);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(150,120,220,0.55)'; ctx.lineWidth = Math.max(1.6, s * 0.035);
+  for (const fx of [-0.13, 0.03]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + s * fx, cy - s * 0.06);
+    ctx.quadraticCurveTo(cx + s * (fx + 0.03), cy + s * 0.22, cx + s * fx, cy + s * 0.45);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(190,160,255,0.9)'; ctx.lineWidth = Math.max(2, s * 0.045);
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.08, cy - s * 0.48);
+  ctx.quadraticCurveTo(cx - s * 0.40, cy - s * 0.10, cx - s * 0.36, cy + s * 0.46);
+  ctx.stroke();
   // Hood void and burning eyes.
   ctx.fillStyle = '#120a24';
   ctx.beginPath(); ctx.arc(cx, cy - s * 0.30, s * 0.22, 0, Math.PI * 2); ctx.fill();
+  const eyeGlow = ctx.createRadialGradient(cx, cy - s * 0.31, 1, cx, cy - s * 0.31, s * 0.30);
+  eyeGlow.addColorStop(0, 'rgba(255,90,60,0.55)'); eyeGlow.addColorStop(1, 'rgba(255,90,60,0)');
+  ctx.fillStyle = eyeGlow;
+  ctx.beginPath(); ctx.arc(cx, cy - s * 0.31, s * 0.30, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#ff5a3c';
   ctx.beginPath(); ctx.arc(cx - s * 0.075, cy - s * 0.31, s * 0.035, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(cx + s * 0.075, cy - s * 0.31, s * 0.035, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffd9c9';
+  ctx.beginPath(); ctx.arc(cx - s * 0.075, cy - s * 0.31, s * 0.014, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + s * 0.075, cy - s * 0.31, s * 0.014, 0, Math.PI * 2); ctx.fill();
   // Chain trailing from his hand.
   ctx.strokeStyle = '#8d97a8'; ctx.lineWidth = Math.max(2.5, s * 0.07); ctx.lineCap = 'round';
   ctx.beginPath();
@@ -364,8 +466,12 @@ function formatTime(seconds) {
 // Title banner with the law as arithmetic, across the top.
 function paintBanner(ctx, state) {
   ctx.textAlign = 'left';
-  ctx.fillStyle = INK.parchment;
   ctx.font = '900 44px Georgia, serif';
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillText('HE WALKS WHEN YOU WALK', 39, 61);
+  ctx.fillStyle = 'rgba(242,193,78,0.35)';
+  ctx.fillText('HE WALKS WHEN YOU WALK', 36, 55);
+  ctx.fillStyle = INK.parchment;
   ctx.fillText('HE WALKS WHEN YOU WALK', 36, 58);
   ctx.fillStyle = INK.gold;
   ctx.font = '900 25px Georgia, serif';
@@ -384,7 +490,8 @@ function paintPanel(ctx, state) {
   const x = VIEW.panelX, w = VIEW.panelW;
   ctx.fillStyle = 'rgba(8,22,34,0.88)';
   roundRect(ctx, x, VIEW.mazeY, w, VIEW.mazeH, 16); ctx.fill();
-  ctx.strokeStyle = 'rgba(242,193,78,0.4)'; ctx.lineWidth = 2; ctx.stroke();
+  paintPanelTexture(ctx, x, VIEW.mazeY, w, VIEW.mazeH, 4242);
+  paintCarvedBorder(ctx, x, VIEW.mazeY, w, VIEW.mazeH, 16);
 
   // Dilemma card: the live choice, priced both ways, loser named.
   // The nearest gem is priced in road the Warden closes.
@@ -392,7 +499,8 @@ function paintPanel(ctx, state) {
   const price = nearestGemPrice();
   ctx.fillStyle = 'rgba(58,32,18,0.85)';
   roundRect(ctx, dx, VIEW.mazeY + 14, dw, 132, 12); ctx.fill();
-  ctx.strokeStyle = INK.amber; ctx.lineWidth = 2; ctx.stroke();
+  paintPanelTexture(ctx, dx, VIEW.mazeY + 14, dw, 132, 777);
+  paintCarvedBorder(ctx, dx, VIEW.mazeY + 14, dw, 132, 12);
   ctx.textAlign = 'left';
   ctx.fillStyle = INK.gold; ctx.font = '900 19px Georgia, serif';
   ctx.fillText('THE GEM OR THE ROAD?', dx + 14, VIEW.mazeY + 42);
@@ -501,7 +609,8 @@ function paintFooter(ctx) {
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(8,22,34,0.85)';
   roundRect(ctx, 36, VIEW.h - 62, VIEW.w - 72, 44, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(242,193,78,0.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+  paintPanelTexture(ctx, 36, VIEW.h - 62, VIEW.w - 72, 44, 3131);
+  paintCarvedBorder(ctx, 36, VIEW.h - 62, VIEW.w - 72, 44, 12);
   ctx.fillStyle = INK.parchment;
   ctx.font = '900 20px Georgia, serif';
   ctx.fillText(
@@ -533,12 +642,156 @@ function paintFinish(ctx, state) {
   ctx.fillText(state.dead || state.levelIndex + 1 >= LEVELS.length ? 'ENTER — walk the deep again from depth 1' : 'ENTER — next depth down', VIEW.w / 2, y + h - 34);
 }
 
+// --- Painted richness pass -------------------------------------------
+// Deterministic texture helpers: every mark is seeded, so screenshots
+// are stable and the board reads as carved, wet, lived-in stone.
+function hash2(x, y, seed) {
+  let h = (x * 374761393 + y * 668265263 + seed * 974634211) | 0;
+  h = (h ^ (h >> 13)) | 0; h = Math.imul(h, 1274126177);
+  return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+}
+
+// Cracked slab: a branching hairline with a lit lip on one side.
+function paintCrack(ctx, px, py, size, seed) {
+  const r = mulberry32(seed);
+  let cx = px + size * (0.15 + r() * 0.3), cy = py + size * (0.1 + r() * 0.25);
+  ctx.lineCap = 'round';
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass ? 'rgba(0,0,0,0.55)' : 'rgba(140,190,205,0.28)';
+    ctx.lineWidth = pass ? 1.6 : 2.6;
+    ctx.beginPath(); ctx.moveTo(cx, cy + (pass ? 0 : 1.2));
+    let bx = cx, by = cy;
+    for (let i = 0; i < 5; i++) {
+      bx += size * (0.08 + r() * 0.14); by += size * (0.05 + r() * 0.16);
+      ctx.lineTo(bx, by + (pass ? 0 : 1.2));
+      if (r() > 0.55) { ctx.moveTo(bx, by); ctx.lineTo(bx - size * 0.12, by + size * 0.14); ctx.moveTo(bx, by); }
+    }
+    ctx.stroke();
+  }
+}
+
+// Still puddle catching lantern light: dark mirror, warm streak.
+function paintPuddle(ctx, px, py, size, seed, t) {
+  const r = mulberry32(seed);
+  const cx = px + size * (0.3 + r() * 0.4), cy = py + size * (0.55 + r() * 0.3);
+  const w = size * (0.42 + r() * 0.3), h = w * 0.30;
+  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, w * 0.6);
+  g.addColorStop(0, 'rgba(38,84,104,0.85)');
+  g.addColorStop(0.7, 'rgba(16,44,62,0.75)');
+  g.addColorStop(1, 'rgba(16,44,62,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.fill();
+  const shimmer = 0.5 + 0.5 * Math.sin(t / 700 + seed);
+  ctx.fillStyle = `rgba(255,205,105,${0.20 + 0.16 * shimmer})`;
+  ctx.beginPath();
+  ctx.ellipse(cx - w * 0.08, cy, w * 0.20, h * 0.20, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(180,220,230,0.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.ellipse(cx, cy, w * 0.34, h * 0.34, 0, Math.PI * 1.05, Math.PI * 1.75); ctx.stroke();
+}
+
+// Moss and mineral stain creeping from a wall joint.
+function paintMoss(ctx, px, py, size, seed) {
+  const r = mulberry32(seed);
+  for (let i = 0; i < 9; i++) {
+    const mx = px + r() * size, my = py + size * (0.68 + r() * 0.3);
+    const mr = size * (0.05 + r() * 0.10);
+    const g = ctx.createRadialGradient(mx, my, 0, mx, my, mr);
+    g.addColorStop(0, `rgba(86,150,96,${0.35 + r() * 0.3})`);
+    g.addColorStop(1, 'rgba(63,125,90,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// God-ray wedges falling from the arch, fog banks, falling dust.
+function paintAtmosphere(ctx, state, t) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rays = [[300, -40, 520, 720, 0.055], [470, -40, 700, 720, 0.04], [150, -40, 330, 720, 0.035]];
+  for (const [x1, y1, x2, y2, a] of rays) {
+    const g = ctx.createLinearGradient(x1, y1, x2, y2);
+    g.addColorStop(0, `rgba(255,220,150,${a})`);
+    g.addColorStop(1, 'rgba(255,220,150,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1); ctx.lineTo(x1 + 90, y1); ctx.lineTo(x2 + 190, y2); ctx.lineTo(x2, y2);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  // Fog banks at three depths, drifting against each other.
+  for (let layer = 0; layer < 3; layer++) {
+    const fy = 560 + layer * 70, drift = Math.sin(t / (2600 + layer * 900) + layer * 2) * 46;
+    const g = ctx.createRadialGradient(464 + drift, fy, 40, 464 + drift, fy, 560);
+    g.addColorStop(0, `rgba(150,190,205,${0.10 - layer * 0.022})`);
+    g.addColorStop(1, 'rgba(150,190,205,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(464 + drift, fy, 560, 74, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  // Falling dust, three depths: far small dim, near larger warm.
+  const rand = mulberry32(state.level.seed * 101 + 7);
+  for (let i = 0; i < 130; i++) {
+    const depth = i % 3;
+    const dx = (rand() * VIEW.w + Math.sin(t / (900 + depth * 500) + i) * (4 + depth * 5) + VIEW.w) % VIEW.w;
+    const dy = (rand() * VIEW.h + t / (160 - depth * 38) + i * 53) % VIEW.h;
+    ctx.fillStyle = depth === 2 ? 'rgba(255,220,160,0.5)' : 'rgba(210,230,238,0.30)';
+    ctx.beginPath(); ctx.arc(dx, dy, 0.8 + depth * 0.9, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// Film grain + final vignette, seeded per frame bucket.
+function paintGrain(ctx, t) {
+  const rand = mulberry32(9000 + Math.floor(t / 120));
+  for (let i = 0; i < 900; i++) {
+    const gx = rand() * VIEW.w, gy = rand() * VIEW.h;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.028)' : 'rgba(0,0,0,0.05)';
+    ctx.fillRect(gx, gy, 1.4, 1.4);
+  }
+  const v = ctx.createRadialGradient(640, 390, 300, 640, 390, 880);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.5)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+}
+
+// Carved double border with corner studs for HUD panels.
+function paintCarvedBorder(ctx, x, y, w, h, r) {
+  ctx.strokeStyle = 'rgba(242,193,78,0.55)'; ctx.lineWidth = 2;
+  roundRect(ctx, x, y, w, h, r); ctx.stroke();
+  ctx.strokeStyle = 'rgba(122,77,22,0.8)'; ctx.lineWidth = 1;
+  roundRect(ctx, x + 5, y + 5, w - 10, h - 10, Math.max(4, r - 4)); ctx.stroke();
+  ctx.fillStyle = INK.gold;
+  for (const [sx, sy] of [[x + 12, y + 12], [x + w - 12, y + 12], [x + 12, y + h - 12], [x + w - 12, y + h - 12]]) {
+    ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,243,207,0.9)';
+    ctx.beginPath(); ctx.arc(sx - 1, sy - 1, 1.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = INK.gold;
+  }
+}
+
+// Parchment/stone speckle inside a panel rect.
+function paintPanelTexture(ctx, x, y, w, h, seed) {
+  const rand = mulberry32(seed);
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 14); ctx.clip();
+  for (let i = 0; i < 260; i++) {
+    const sx = x + rand() * w, sy = y + rand() * h;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(243,227,189,0.05)' : 'rgba(0,0,0,0.16)';
+    ctx.fillRect(sx, sy, 1 + rand() * 2.4, 1 + rand() * 1.6);
+  }
+  const g = ctx.createLinearGradient(x, y, x + w, y + h);
+  g.addColorStop(0, 'rgba(255,220,160,0.07)');
+  g.addColorStop(0.5, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
 function renderFrame(ctx, state, t) {
   paintBackdrop(ctx, state, t);
   paintBanner(ctx, state);
   paintMaze(ctx, state, t);
+  paintAtmosphere(ctx, state, t);
   paintPanel(ctx, state);
   paintFooter(ctx);
+  paintGrain(ctx, t);
   if (state.finished) paintFinish(ctx, state);
   if (state.toast && t < state.toast.until) {
     ctx.textAlign = 'center';
